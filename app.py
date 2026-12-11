@@ -374,9 +374,9 @@ def box(kind, text):
 limit, humid = load_dataset()
 house = build_house(limit, humid)
 
-if "extra_devices" not in st.session_state:
-    st.session_state.extra_devices = {}
-house["devices"].update(copy.deepcopy(st.session_state.extra_devices))
+if "devices" not in st.session_state:
+    st.session_state.devices = house["devices"]
+house["devices"] = st.session_state.devices
 
 st.sidebar.title("🏠 Smart Home Reasoner")
 page = st.sidebar.radio(
@@ -435,6 +435,10 @@ if page == "Dashboard":
 elif page == "Devices":
     st.title("Device List")
 
+    if "flash" in st.session_state:
+        kind, text = st.session_state.pop("flash")
+        box(kind, text)
+
     device_rows = []
     for name, device in house["devices"].items():
         device_rows.append({
@@ -448,6 +452,7 @@ elif page == "Devices":
         })
     st.dataframe(pd.DataFrame(device_rows), width="stretch", hide_index=True)
 
+    # ---------- Add ----------
     with st.expander("Add a device"):
         with st.form("add_device_form"):
             name = st.text_input("Device ID", placeholder="e.g. lamp2")
@@ -475,8 +480,103 @@ elif page == "Devices":
                     new_device["hub"] = hub
                 if outdoor:
                     new_device["outdoor_only"] = True
-                st.session_state.extra_devices[clean_name] = new_device
+                st.session_state.devices[clean_name] = new_device
+                st.session_state.flash = ("success", f"Device '{clean_name}' added.")
                 st.rerun()
+
+    # ---------- Edit / Delete ----------
+    with st.expander("Update or delete a device"):
+        names = list(house["devices"].keys())
+
+        if not names:
+            box("warning", "There are no devices.")
+        else:
+            selected = st.selectbox("Select a device", names)
+            dev = house["devices"][selected]
+
+            class_options = list(SUB.keys()) + ["Toaster"]
+            current_class = dev["types"][0] if dev.get("types") else "SmartLight"
+            if current_class not in class_options:
+                class_options.append(current_class)
+
+            protocol_options = ["WiFi", "Zigbee", "ZWave", "Bluetooth"]
+            current_protocol = dev["protocols"][0] if dev.get("protocols") else "WiFi"
+            if current_protocol not in protocol_options:
+                protocol_options.append(current_protocol)
+
+            room_options = list(house["rooms"].keys())
+            hub_options = ["No hub"] + list(house["hubs"].keys())
+            plug_options = ["None"] + [n for n in names if n != selected]
+
+            def pick(options, value, default=0):
+                return options.index(value) if value in options else default
+
+            with st.form(f"edit_form_{selected}"):
+                col1, col2 = st.columns(2)
+
+                with col1:
+                    new_class = st.selectbox(
+                        "Device class", class_options,
+                        index=pick(class_options, current_class), key=f"class_{selected}")
+                    new_room = st.selectbox(
+                        "Room", room_options,
+                        index=pick(room_options, dev.get("room")), key=f"room_{selected}")
+                    new_protocol = st.selectbox(
+                        "Protocol", protocol_options,
+                        index=pick(protocol_options, current_protocol), key=f"proto_{selected}")
+                    new_hub = st.selectbox(
+                        "Hub", hub_options,
+                        index=pick(hub_options, dev.get("hub", "No hub")), key=f"hub_{selected}")
+
+                with col2:
+                    new_watts = st.number_input(
+                        "Power (W)", min_value=0, max_value=100000,
+                        value=int(dev.get("watts", 0)), key=f"watts_{selected}")
+                    new_waterproof = st.checkbox(
+                        "Waterproof", value=bool(dev.get("waterproof")), key=f"wp_{selected}")
+                    new_outdoor = st.checkbox(
+                        "Outdoor-only", value=bool(dev.get("outdoor_only")), key=f"out_{selected}")
+                    new_plug = st.selectbox(
+                        "SmartPlug (heavy appliances)", plug_options,
+                        index=pick(plug_options, dev.get("plug", "None")), key=f"plug_{selected}")
+                    new_max_w = st.number_input(
+                        "Plug max power (W)", min_value=0, max_value=100000,
+                        value=int(dev.get("max_w", 0)), key=f"maxw_{selected}")
+
+                b1, b2 = st.columns(2)
+                update = b1.form_submit_button("Update device", type="primary")
+                delete = b2.form_submit_button("Delete device")
+
+            if update:
+                updated = dict(dev)
+                updated["types"] = [new_class]
+                updated["protocols"] = [new_protocol]
+                updated["room"] = new_room
+                updated["watts"] = new_watts
+                updated["waterproof"] = new_waterproof
+
+                for key, value in [("hub", new_hub != "No hub" and new_hub),
+                                   ("outdoor_only", new_outdoor and True),
+                                   ("plug", new_plug != "None" and new_plug),
+                                   ("max_w", new_max_w > 0 and new_max_w)]:
+                    if value:
+                        updated[key] = value
+                    else:
+                        updated.pop(key, None)
+
+                st.session_state.devices[selected] = updated
+                st.session_state.flash = ("success", f"Device '{selected}' updated.")
+                st.rerun()
+
+            if delete:
+                del st.session_state.devices[selected]
+                st.session_state.flash = ("success", f"Device '{selected}' deleted.")
+                st.rerun()
+
+    if st.button("Reset devices to original"):
+        st.session_state.devices = build_house(limit, humid)["devices"]
+        st.session_state.flash = ("success", "Devices reset to original.")
+        st.rerun()
 
 
 # ------------------------- DEVICE CHECKER --------------------
