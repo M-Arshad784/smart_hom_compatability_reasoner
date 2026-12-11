@@ -59,15 +59,14 @@ def is_a(cls, target):
 # ------------------------- DATASET ---------------------------
 
 def load_dataset(path="energydata_complete.csv", humid_limit=45):
-    """Returns (house power limit, humid rooms). Uses defaults if no CSV."""
+    """Returns (house power limit, humid rooms, source, valid rows)."""
     columns = {
         "RH_1": "Kitchen", "RH_2": "LivingRoom", "RH_3": "Laundry",
         "RH_5": "Bathroom", "RH_9": "Bedroom"
     }
-    default = (5000, set(WET_ROOMS))
 
     if not os.path.exists(path):
-        return default
+        return 5000, set(WET_ROOMS), "Default values", 0
 
     try:
         peak, count = 0.0, 0
@@ -86,13 +85,13 @@ def load_dataset(path="energydata_complete.csv", humid_limit=45):
                 count += 1
 
         if count == 0:
-            return default
+            return 5000, set(WET_ROOMS), "Default values", 0
 
         humid = {columns[c] for c in columns if totals[c] / count > humid_limit}
-        return peak * 6, humid
+        return peak * 6, humid, path, count
 
     except (OSError, UnicodeDecodeError, csv.Error):
-        return default
+        return 5000, set(WET_ROOMS), "Default values", 0
 
 
 # ------------------------- HOUSE MODEL -----------------------
@@ -250,9 +249,9 @@ TESTS = [
 def run_tests(base_house):
     results = []
     for name, change, expected in TESTS:
-        house = copy.deepcopy(base_house)
-        change(house)
-        found = {rule for rule, _ in violations(house)}
+        test_house = copy.deepcopy(base_house)
+        change(test_house)
+        found = {rule for rule, _ in violations(test_house)}
         ok = (expected is None and not found) or (expected in found)
         results.append({
             "Test": name,
@@ -263,62 +262,72 @@ def run_tests(base_house):
     return results
 
 
-# ------------------------- APP -------------------------------
+# ------------------------- LOAD HOUSE ------------------------
 
-limit, humid = load_dataset()
+limit, humid, source, rows = load_dataset()
 house = build_house(limit, humid)
 
+if "extra_devices" not in st.session_state:
+    st.session_state.extra_devices = {}
+house["devices"].update(copy.deepcopy(st.session_state.extra_devices))
+
 st.sidebar.title("🏠 Smart Home Reasoner")
-page = st.sidebar.radio("Menu", ["My House", "Check a Device", "Tests", "Rules"])
+page = st.sidebar.radio(
+    "Menu", ["Dashboard", "Devices", "Check a Device", "Test Cases", "Rules"]
+)
+
+st.sidebar.divider()
+st.sidebar.caption(f"Dataset: {source}")
+st.sidebar.caption(f"House power limit: {limit:,.0f} W")
+st.sidebar.caption(f"Humid rooms: {', '.join(sorted(humid)) or 'None'}")
+
+all_issues = violations(house)
+total_power = sum(d.get("watts", 0) for d in house["devices"].values())
 
 
-# ---- My House ----
-if page == "My House":
-    st.title("My House")
+# ------------------------- DASHBOARD -------------------------
 
-    issues = violations(house)
-    if issues:
-        st.error(f"{len(issues)} rule violation(s) found.")
+if page == "Dashboard":
+    st.title("Dashboard")
+
+    c1, c2, c3, c4 = st.columns(4)
+    c1.metric("Devices", len(house["devices"]))
+    c2.metric("Rooms", len(house["rooms"]))
+    c3.metric("Hubs", len(house["hubs"]))
+    c4.metric("Power used", f"{total_power:,.0f} W")
+
+    st.subheader("System status")
+    if all_issues:
+        st.error(f"{len(all_issues)} rule violation(s) found.")
         st.dataframe(
-            pd.DataFrame([{"Rule": r, "Problem": m, "Meaning": RULES[r]} for r, m in issues]),
+            pd.DataFrame([{"Rule": r, "Problem": m, "Meaning": RULES[r]} for r, m in all_issues]),
             width="stretch", hide_index=True
         )
     else:
         st.success("Everything is consistent.")
 
-    st.subheader("Devices")
-    st.dataframe(pd.DataFrame([
-        {
-            "Device": name,
-            "Class": ", ".join(d["types"]),
-            "Room": d["room"],
-            "Protocol": ", ".join(d["protocols"]),
-            "Hub": d.get("hub", "No hub"),
-            "Power (W)": d["watts"],
-            "Waterproof": "Yes" if d["waterproof"] else "No"
-        }
-        for name, d in house["devices"].items()
-    ]), width="stretch", hide_index=True)
+    left, right = st.columns(2)
 
-    col1, col2 = st.columns(2)
-
-    with col1:
-        st.subheader("Rooms")
-        st.dataframe(pd.DataFrame([
+    with left:
+        st.subheader("Power by room")
+        room_df = pd.DataFrame([
             {
                 "Room": room,
-                "Used (W)": sum(d["watts"] for d in house["devices"].values() if d["room"] == room),
+                "Used (W)": sum(d.get("watts", 0) for d in house["devices"].values() if d.get("room") == room),
                 "Limit (W)": info["limit"]
             }
             for room, info in house["rooms"].items()
-        ]), width="stretch", hide_index=True)
+        ])
+        st.dataframe(room_df, width="stretch", hide_index=True)
+        st.bar_chart(room_df.set_index("Room")[["Used (W)", "Limit (W)"]])
 
-    with col2:
+    with right:
         st.subheader("Hubs")
         st.dataframe(pd.DataFrame([
             {
                 "Hub": hub,
                 "Room": info["room"],
+                "Protocols": ", ".join(info["protocols"]),
                 "Devices": sum(d.get("hub") == hub for d in house["devices"].values()),
                 "Capacity": info["max"]
             }
@@ -326,9 +335,71 @@ if page == "My House":
         ]), width="stretch", hide_index=True)
 
 
-# ---- Check a Device ----
+# ------------------------- DEVICES ---------------------------
+
+elif page == "Devices":
+    st.title("Devices")
+
+    st.dataframe(pd.DataFrame([
+        {
+            "Device": name,
+            "Class": ", ".join(d.get("types", [])),
+            "Room": d.get("room", "-"),
+            "Protocol": ", ".join(d.get("protocols", [])),
+            "Hub": d.get("hub", "No hub"),
+            "Power (W)": d.get("watts", 0),
+            "Waterproof": "Yes" if d.get("waterproof") else "No"
+        }
+        for name, d in house["devices"].items()
+    ]), width="stretch", hide_index=True)
+
+    with st.expander("➕ Add a device"):
+        with st.form("add_device"):
+            col1, col2 = st.columns(2)
+
+            with col1:
+                name = st.text_input("Device name", placeholder="e.g. lamp2")
+                device_class = st.selectbox("Class", list(SUB.keys()) + ["Toaster"])
+                room = st.selectbox("Room", list(house["rooms"]))
+                protocol = st.selectbox("Protocol", PROTOCOLS)
+
+            with col2:
+                hub = st.selectbox("Hub", ["No hub"] + list(house["hubs"]))
+                watts = st.number_input("Power (W)", min_value=0, max_value=100000, value=10)
+                waterproof = st.checkbox("Waterproof", value=True)
+                outdoor = st.checkbox("Outdoor-only", value=False)
+
+            submitted = st.form_submit_button("Add device")
+
+        if submitted:
+            name = name.strip()
+            if not name:
+                st.warning("Enter a device name.")
+            elif name in house["devices"]:
+                st.warning("This device name already exists.")
+            else:
+                device = {
+                    "types": [device_class], "protocols": [protocol],
+                    "room": room, "watts": watts, "waterproof": waterproof
+                }
+                if hub != "No hub":
+                    device["hub"] = hub
+                if outdoor:
+                    device["outdoor_only"] = True
+                st.session_state.extra_devices[name] = device
+                st.rerun()
+
+    if st.session_state.extra_devices:
+        if st.button("Remove added devices"):
+            st.session_state.extra_devices = {}
+            st.rerun()
+
+
+# ------------------------- CHECK A DEVICE --------------------
+
 elif page == "Check a Device":
     st.title("Check a Device")
+    st.caption("The device is only tested, it is not saved.")
 
     with st.form("check_device"):
         col1, col2 = st.columns(2)
@@ -337,9 +408,9 @@ elif page == "Check a Device":
             name = st.text_input("Device name", value="new_device")
             device_class = st.selectbox("Class", [
                 "SmartLight", "Thermostat", "Camera", "Sensor",
-                "SmartPlug", "Appliance", "HeavyAppliance"
+                "SmartPlug", "Appliance", "HeavyAppliance", "Toaster"
             ])
-            room = st.selectbox("Room", list(house["rooms"]))
+            room = st.selectbox("Room", list(house["rooms"]) + ["Attic"])
             protocol = st.selectbox("Protocol", PROTOCOLS)
 
         with col2:
@@ -373,31 +444,49 @@ elif page == "Check a Device":
             issues = violations(test_house)
 
             if issues:
-                st.error("Not compatible")
+                st.error(f"Not compatible: {len(issues)} rule violation(s).")
                 for rule, message in issues:
                     st.write(f"**{rule}** – {RULES[rule]}")
                     st.caption(message)
             else:
-                st.success("Compatible")
+                st.success("Compatible. No rule violations.")
 
 
-# ---- Tests ----
-elif page == "Tests":
-    st.title("Tests")
+# ------------------------- TEST CASES ------------------------
+
+elif page == "Test Cases":
+    st.title("Test Cases")
 
     if st.button("Run all 18 tests", type="primary"):
-        results = run_tests(house)
+        st.session_state.test_results = run_tests(house)
+
+    if "test_results" in st.session_state:
+        results = st.session_state.test_results
+        total = len(results)
         passed = sum(r["Result"] == "PASS" for r in results)
 
-        if passed == len(results):
-            st.success(f"All tests passed ({passed}/{len(results)})")
+        a, b, c = st.columns(3)
+        a.metric("Passed", f"{passed}/{total}")
+        b.metric("Failed", total - passed)
+        c.metric("Success rate", f"{passed / total * 100:.0f}%")
+
+        if passed == total:
+            st.success("All tests passed.")
         else:
-            st.warning(f"{passed}/{len(results)} tests passed")
+            st.warning("Some tests failed.")
 
-        st.dataframe(pd.DataFrame(results), width="stretch", hide_index=True)
+        results_df = pd.DataFrame(results)
+        st.dataframe(results_df, width="stretch", hide_index=True)
+        st.download_button(
+            "Download report (CSV)",
+            results_df.to_csv(index=False).encode("utf-8"),
+            file_name="test_report.csv",
+            mime="text/csv"
+        )
 
 
-# ---- Rules ----
+# ------------------------- RULES -----------------------------
+
 elif page == "Rules":
     st.title("Rules")
     st.dataframe(
