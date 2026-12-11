@@ -66,8 +66,8 @@ def is_a(cls, target):
 
 # ------------------------- DATASET ---------------------------
 
-def load_dataset(uploaded_file=None, path="energydata_complete.csv", humid_limit=45):
-    """Return house power limit, humid rooms, source and valid row count."""
+def load_dataset(path="energydata_complete.csv", humid_limit=45):
+    """Return (house power limit, humid rooms). Uses defaults if no CSV."""
     columns = {
         "RH_1": "Kitchen",
         "RH_2": "LivingRoom",
@@ -75,46 +75,39 @@ def load_dataset(uploaded_file=None, path="energydata_complete.csv", humid_limit
         "RH_5": "Bathroom",
         "RH_9": "Bedroom"
     }
+    default = (5000, set(WET_ROOMS))
+
+    if not os.path.exists(path):
+        return default
 
     try:
-        if uploaded_file is not None:
-            text = uploaded_file.getvalue().decode("utf-8-sig")
-            reader = csv.DictReader(text.splitlines())
-            source = uploaded_file.name
-        elif os.path.exists(path):
-            with open(path, "r", newline="", encoding="utf-8-sig") as file:
-                rows = list(csv.DictReader(file))
-            reader = rows
-            source = path
-        else:
-            return 5000, set(WET_ROOMS), "Default values (CSV not found)", 0
-
         peak = 0.0
         totals = dict.fromkeys(columns, 0.0)
         count = 0
 
-        for row in reader:
-            try:
-                appliance = float(row["Appliances"])
-                humidity = {col: float(row[col]) for col in columns}
-            except (KeyError, TypeError, ValueError):
-                continue
-            peak = max(peak, appliance)
-            for col, value in humidity.items():
-                totals[col] += value
-            count += 1
+        with open(path, "r", newline="", encoding="utf-8-sig") as file:
+            for row in csv.DictReader(file):
+                try:
+                    appliance = float(row["Appliances"])
+                    humidity = {col: float(row[col]) for col in columns}
+                except (KeyError, TypeError, ValueError):
+                    continue
+                peak = max(peak, appliance)
+                for col, value in humidity.items():
+                    totals[col] += value
+                count += 1
 
         if count == 0:
-            return 5000, set(WET_ROOMS), "Default values (no valid rows)", 0
+            return default
 
         humid_rooms = {
             columns[col] for col in columns
             if totals[col] / count > humid_limit
         }
-        return peak * 6, humid_rooms, source, count
+        return peak * 6, humid_rooms
 
-    except (OSError, UnicodeDecodeError, csv.Error, AttributeError) as error:
-        return 5000, set(WET_ROOMS), f"Default values (CSV error: {error})", 0
+    except (OSError, UnicodeDecodeError, csv.Error):
+        return default
 
 
 # ------------------------- HOUSE MODEL -----------------------
@@ -278,30 +271,85 @@ TESTS = [
 ]
 
 
-# ------------------------- SIMPLE DESIGN ---------------------
+# ------------------------- DESIGN (dark blue, white text) ----
 
 st.markdown("""
 <style>
-.stApp { background-color: #0b1120; color: #f8fafc; }
-.block-container { padding-top: 1.5rem; padding-bottom: 2rem; }
+/* ----- Backgrounds ----- */
+.stApp { background-color: #0b1120; }
 [data-testid="stSidebar"] { background-color: #111827; }
-.stApp p, .stApp label, .stApp li, .stApp h1, .stApp h2, .stApp h3,
-.stApp h4, .stApp h5, .stApp h6, [data-testid="stWidgetLabel"] {
+[data-testid="stHeader"] { background: transparent; }
+.block-container { padding-top: 1.5rem; padding-bottom: 2rem; }
+
+/* ----- ALL text white ----- */
+.stApp, .stApp p, .stApp span, .stApp div, .stApp label, .stApp li,
+.stApp h1, .stApp h2, .stApp h3, .stApp h4, .stApp h5, .stApp h6,
+.stApp strong, .stApp small,
+[data-testid="stMarkdownContainer"] *,
+[data-testid="stCaptionContainer"] *,
+[data-testid="stWidgetLabel"] *,
+[data-testid="stMetricLabel"] *,
+[data-testid="stMetricValue"] *,
+[data-testid="stSidebar"] *,
+[data-testid="stExpander"] summary *,
+[data-testid="stRadio"] *,
+[data-testid="stCheckbox"] * {
     color: #f8fafc !important;
 }
+
+/* ----- Metric cards ----- */
 div[data-testid="stMetric"] {
     background: #172033; border: 1px solid #334155;
     padding: 12px; border-radius: 10px;
 }
-div[data-testid="stMetricLabel"] { color: #cbd5e1 !important; }
-div[data-testid="stMetricValue"] { color: #ffffff !important; }
-div[data-baseweb="input"] input, div[data-baseweb="textarea"] textarea {
-    color: #ffffff !important; background: #1e293b !important;
-    -webkit-text-fill-color: #ffffff !important;
+
+/* ----- Inputs: dark box, white text ----- */
+div[data-baseweb="input"], div[data-baseweb="base-input"],
+div[data-baseweb="select"] > div, div[data-baseweb="textarea"] {
+    background-color: #1e293b !important;
+    border-color: #475569 !important;
 }
-div[data-baseweb="select"] > div { background: #1e293b !important; color: #ffffff !important; }
+input, textarea {
+    color: #ffffff !important;
+    -webkit-text-fill-color: #ffffff !important;
+    background-color: #1e293b !important;
+}
+input::placeholder {
+    color: #cbd5e1 !important;
+    -webkit-text-fill-color: #cbd5e1 !important;
+}
+div[data-baseweb="select"] svg { fill: #ffffff !important; }
+
+/* ----- Dropdown lists ----- */
+div[data-baseweb="popover"] ul, div[data-baseweb="menu"] {
+    background-color: #1e293b !important;
+}
+div[data-baseweb="popover"] li, div[data-baseweb="popover"] li * {
+    background-color: #1e293b !important;
+    color: #ffffff !important;
+}
+div[data-baseweb="popover"] li:hover { background-color: #334155 !important; }
+
+/* ----- Expander and forms ----- */
+[data-testid="stExpander"] {
+    background: #172033; border: 1px solid #334155; border-radius: 10px;
+}
+[data-testid="stForm"] { border: 1px solid #334155; border-radius: 10px; }
+
+/* ----- Buttons ----- */
 div.stButton > button, div.stDownloadButton > button, div.stFormSubmitButton > button {
     border-radius: 8px; font-weight: 600;
+    background-color: #1e293b; border: 1px solid #475569;
+}
+div.stButton > button *, div.stDownloadButton > button *, div.stFormSubmitButton > button * {
+    color: #ffffff !important;
+}
+div.stButton > button:hover, div.stDownloadButton > button:hover,
+div.stFormSubmitButton > button:hover {
+    border-color: #60a5fa; background-color: #334155;
+}
+button[kind="primary"], button[kind="primaryFormSubmit"] {
+    background-color: #2563eb !important; border-color: #2563eb !important;
 }
 </style>
 """, unsafe_allow_html=True)
@@ -309,27 +357,18 @@ div.stButton > button, div.stDownloadButton > button, div.stFormSubmitButton > b
 
 # ------------------------- SIDEBAR ---------------------------
 
-st.sidebar.title("🏠 Smart Home Reasoner")
-st.sidebar.caption("Check devices and smart-home rules")
-
-uploaded_csv = st.sidebar.file_uploader(
-    "Upload energy dataset (optional)", type=["csv"]
-)
-limit, humid, dataset_source, row_count = load_dataset(uploaded_csv)
+limit, humid = load_dataset()
 house = build_house(limit, humid)
 
 if "extra_devices" not in st.session_state:
     st.session_state.extra_devices = {}
 house["devices"].update(copy.deepcopy(st.session_state.extra_devices))
 
+st.sidebar.title("🏠 Smart Home Reasoner")
 page = st.sidebar.radio(
     "Choose a page",
     ["Dashboard", "Devices", "Check a Device", "Test Cases", "Rules"]
 )
-
-st.sidebar.divider()
-st.sidebar.caption(f"Dataset: {dataset_source}")
-st.sidebar.caption(f"Valid rows: {row_count:,}")
 
 all_issues = violations(house)
 total_power = sum(d.get("watts", 0) for d in house["devices"].values())
@@ -339,7 +378,6 @@ total_power = sum(d.get("watts", 0) for d in house["devices"].values())
 
 if page == "Dashboard":
     st.title("Smart Home Dashboard")
-    st.write("A simple overview of your devices, rooms, hubs and system status.")
 
     a, b, c, d = st.columns(4)
     a.metric("Devices", len(house["devices"]))
@@ -354,7 +392,7 @@ if page == "Dashboard":
             {"Rule": rule, "Problem": message, "Explanation": RULES[rule]}
             for rule, message in all_issues
         ])
-        st.dataframe(issue_df, use_container_width=True, hide_index=True)
+        st.dataframe(issue_df, width="stretch", hide_index=True)
     else:
         st.success("Everything is consistent. No rule violations found.")
 
@@ -364,7 +402,7 @@ if page == "Dashboard":
         used = sum(d.get("watts", 0) for d in house["devices"].values() if d.get("room") == room)
         room_rows.append({"Room": room, "Used (W)": used, "Limit (W)": info["limit"]})
     room_df = pd.DataFrame(room_rows)
-    st.dataframe(room_df, use_container_width=True, hide_index=True)
+    st.dataframe(room_df, width="stretch", hide_index=True)
     st.bar_chart(room_df.set_index("Room")["Used (W)"])
 
     st.subheader("Hub status")
@@ -375,14 +413,13 @@ if page == "Dashboard":
             "Hub": hub, "Room": info["room"],
             "Connected devices": len(connected), "Capacity": info["max"]
         })
-    st.dataframe(pd.DataFrame(hub_rows), use_container_width=True, hide_index=True)
+    st.dataframe(pd.DataFrame(hub_rows), width="stretch", hide_index=True)
 
 
 # ------------------------- DEVICES ---------------------------
 
 elif page == "Devices":
     st.title("Device List")
-    st.write("View your devices or add a new device to this session.")
 
     device_rows = []
     for name, device in house["devices"].items():
@@ -395,7 +432,7 @@ elif page == "Devices":
             "Power (W)": device.get("watts", 0),
             "Waterproof": "Yes" if device.get("waterproof") else "No"
         })
-    st.dataframe(pd.DataFrame(device_rows), use_container_width=True, hide_index=True)
+    st.dataframe(pd.DataFrame(device_rows), width="stretch", hide_index=True)
 
     with st.expander("Add a device"):
         with st.form("add_device_form"):
@@ -425,7 +462,6 @@ elif page == "Devices":
                 if outdoor:
                     new_device["outdoor_only"] = True
                 st.session_state.extra_devices[clean_name] = new_device
-                st.success("Device added.")
                 st.rerun()
 
 
@@ -433,7 +469,6 @@ elif page == "Devices":
 
 elif page == "Check a Device":
     st.title("Check Device Compatibility")
-    st.write("Enter the device details and check whether it follows the rules.")
 
     with st.form("check_device_form"):
         name = st.text_input("Device ID", value="new_device")
@@ -488,7 +523,6 @@ elif page == "Check a Device":
 
 elif page == "Test Cases":
     st.title("Consistency Tests")
-    st.write("Run the 18 test cases to check whether the rules work correctly.")
 
     if st.button("Run all 18 tests", type="primary"):
         results = []
@@ -517,8 +551,8 @@ elif page == "Test Cases":
         if passed == 18:
             st.success("All 18 tests passed.")
         else:
-            st.warning("Some tests failed. Review the detected rules below.")
-        st.dataframe(results_df, use_container_width=True, hide_index=True)
+            st.warning("Some tests failed.")
+        st.dataframe(results_df, width="stretch", hide_index=True)
         st.download_button(
             "Download test report",
             results_df.to_csv(index=False).encode("utf-8"),
@@ -531,12 +565,5 @@ elif page == "Test Cases":
 
 elif page == "Rules":
     st.title("Rules (R1–R18)")
-    st.write("These are the rules used to check smart-home device compatibility.")
     for rule, description in RULES.items():
         st.write(f"**{rule}:** {description}")
-
-
-# ------------------------- FOOTER ----------------------------
-
-st.sidebar.divider()
-st.sidebar.caption("Smart Home Device Compatibility Reasoner")
