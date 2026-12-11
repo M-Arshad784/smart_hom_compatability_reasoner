@@ -4,7 +4,16 @@ import copy
 import streamlit as st
 import pandas as pd
 
-st.set_page_config(page_title="Smart Home Reasoner", page_icon="🏠", layout="wide")
+# ============================================================
+# SMART HOME DEVICE COMPATIBILITY REASONER
+# Simple single-file Streamlit application
+# ============================================================
+
+st.set_page_config(
+    page_title="Smart Home Compatibility Reasoner",
+    page_icon="🏠",
+    layout="wide"
+)
 
 # ------------------------- KNOWLEDGE BASE --------------------
 
@@ -24,7 +33,6 @@ DISJOINT = [
 ]
 NEEDS_HUB = {"Zigbee", "ZWave", "Bluetooth"}
 WET_ROOMS = {"Bathroom", "Laundry"}
-PROTOCOLS = ["WiFi", "Zigbee", "ZWave", "Bluetooth"]
 
 RULES = {
     "R1": "Device must have exactly one protocol",
@@ -58,40 +66,55 @@ def is_a(cls, target):
 
 # ------------------------- DATASET ---------------------------
 
-def load_dataset(path="energydata_complete.csv", humid_limit=45):
-    """Returns (house power limit, humid rooms, source, valid rows)."""
+def load_dataset(uploaded_file=None, path="energydata_complete.csv", humid_limit=45):
+    """Return house power limit, humid rooms, source and valid row count."""
     columns = {
-        "RH_1": "Kitchen", "RH_2": "LivingRoom", "RH_3": "Laundry",
-        "RH_5": "Bathroom", "RH_9": "Bedroom"
+        "RH_1": "Kitchen",
+        "RH_2": "LivingRoom",
+        "RH_3": "Laundry",
+        "RH_5": "Bathroom",
+        "RH_9": "Bedroom"
     }
 
-    if not os.path.exists(path):
-        return 5000, set(WET_ROOMS), "Default values", 0
-
     try:
-        peak, count = 0.0, 0
-        totals = dict.fromkeys(columns, 0.0)
+        if uploaded_file is not None:
+            text = uploaded_file.getvalue().decode("utf-8-sig")
+            reader = csv.DictReader(text.splitlines())
+            source = uploaded_file.name
+        elif os.path.exists(path):
+            with open(path, "r", newline="", encoding="utf-8-sig") as file:
+                rows = list(csv.DictReader(file))
+            reader = rows
+            source = path
+        else:
+            return 5000, set(WET_ROOMS), "Default values (CSV not found)", 0
 
-        with open(path, newline="", encoding="utf-8-sig") as file:
-            for row in csv.DictReader(file):
-                try:
-                    appliance = float(row["Appliances"])
-                    humidity = {c: float(row[c]) for c in columns}
-                except (KeyError, TypeError, ValueError):
-                    continue
-                peak = max(peak, appliance)
-                for c, v in humidity.items():
-                    totals[c] += v
-                count += 1
+        peak = 0.0
+        totals = dict.fromkeys(columns, 0.0)
+        count = 0
+
+        for row in reader:
+            try:
+                appliance = float(row["Appliances"])
+                humidity = {col: float(row[col]) for col in columns}
+            except (KeyError, TypeError, ValueError):
+                continue
+            peak = max(peak, appliance)
+            for col, value in humidity.items():
+                totals[col] += value
+            count += 1
 
         if count == 0:
-            return 5000, set(WET_ROOMS), "Default values", 0
+            return 5000, set(WET_ROOMS), "Default values (no valid rows)", 0
 
-        humid = {columns[c] for c in columns if totals[c] / count > humid_limit}
-        return peak * 6, humid, path, count
+        humid_rooms = {
+            columns[col] for col in columns
+            if totals[col] / count > humid_limit
+        }
+        return peak * 6, humid_rooms, source, count
 
-    except (OSError, UnicodeDecodeError, csv.Error):
-        return 5000, set(WET_ROOMS), "Default values", 0
+    except (OSError, UnicodeDecodeError, csv.Error, AttributeError) as error:
+        return 5000, set(WET_ROOMS), f"Default values (CSV error: {error})", 0
 
 
 # ------------------------- HOUSE MODEL -----------------------
@@ -168,7 +191,7 @@ def check_restrictions(house):
         if device.get("outdoor_only") and room_type != "Garden":
             issues.append(("R8", f"{name}: outdoor device is not in Garden"))
         if not device.get("waterproof") and (room_type in WET_ROOMS or room in house["humid"]):
-            issues.append(("R9", f"{name}: not waterproof in a wet/humid room"))
+            issues.append(("R9", f"{name}: device is not waterproof"))
 
         if any(is_a(t, "HeavyAppliance") for t in types):
             plug = devices.get(device.get("plug"))
@@ -177,7 +200,7 @@ def check_restrictions(house):
             elif not plug.get("types") or not is_a(plug["types"][0], "SmartPlug"):
                 issues.append(("R11", f"{name}: selected plug is not a SmartPlug"))
             elif device.get("watts", 0) > plug.get("max_w", 0):
-                issues.append(("R10", f"{name}: exceeds plug power limit"))
+                issues.append(("R10", f"{name}: appliance exceeds plug power limit"))
     return issues
 
 
@@ -187,24 +210,24 @@ def check_limits(house):
 
     for room, info in house["rooms"].items():
         room_devices = [d for d in devices.values() if d.get("room") == room]
-
-        if sum(d.get("watts", 0) for d in room_devices) > info["limit"]:
+        power = sum(d.get("watts", 0) for d in room_devices)
+        if power > info["limit"]:
             issues.append(("R12", f"{room}: room power limit exceeded"))
 
-        thermostats = [d for d in room_devices
-                       if any(is_a(t, "Thermostat") for t in d.get("types", []))]
-        has_sensor = any(is_a(t, "Sensor") for d in room_devices for t in d.get("types", []))
-
+        thermostats = [d for d in room_devices if any(is_a(t, "Thermostat") for t in d.get("types", []))]
+        sensors_exist = any(is_a(t, "Sensor") for d in room_devices for t in d.get("types", []))
         if len(thermostats) > 1:
             issues.append(("R15", f"{room}: more than one thermostat"))
-        if thermostats and not has_sensor:
+        if thermostats and not sensors_exist:
             issues.append(("R16", f"{room}: thermostat needs a sensor"))
 
-    if sum(d.get("watts", 0) for d in devices.values()) > house["house_limit"]:
+    total_power = sum(d.get("watts", 0) for d in devices.values())
+    if total_power > house["house_limit"]:
         issues.append(("R13", "House power limit exceeded"))
 
     for hub, info in house["hubs"].items():
-        if sum(d.get("hub") == hub for d in devices.values()) > info["max"]:
+        connected = sum(d.get("hub") == hub for d in devices.values())
+        if connected > info["max"]:
             issues.append(("R14", f"{hub}: hub capacity exceeded"))
         if info["room"] not in house["rooms"]:
             issues.append(("R18", f"{hub}: invalid hub room"))
@@ -218,10 +241,19 @@ def violations(house):
 # ------------------------- TEST CASES ------------------------
 
 def add_device(**changes):
-    device = {"types": ["SmartLight"], "protocols": ["WiFi"],
-              "room": "LivingRoom", "watts": 5, "waterproof": True}
+    device = {
+        "types": ["SmartLight"], "protocols": ["WiFi"],
+        "room": "LivingRoom", "watts": 5, "waterproof": True
+    }
     device.update(changes)
     return lambda house: house["devices"].update({"test_device": device})
+
+
+def make_test(change, base_house):
+    test_house = copy.deepcopy(base_house)
+    if change:
+        change(test_house)
+    return test_house
 
 
 TESTS = [
@@ -246,40 +278,58 @@ TESTS = [
 ]
 
 
-def run_tests(base_house):
-    results = []
-    for name, change, expected in TESTS:
-        test_house = copy.deepcopy(base_house)
-        change(test_house)
-        found = {rule for rule, _ in violations(test_house)}
-        ok = (expected is None and not found) or (expected in found)
-        results.append({
-            "Test": name,
-            "Expected": expected or "No violation",
-            "Detected": ", ".join(sorted(found)) or "Consistent",
-            "Result": "PASS" if ok else "FAIL"
-        })
-    return results
+# ------------------------- SIMPLE DESIGN ---------------------
+
+st.markdown("""
+<style>
+.stApp { background-color: #0b1120; color: #f8fafc; }
+.block-container { padding-top: 1.5rem; padding-bottom: 2rem; }
+[data-testid="stSidebar"] { background-color: #111827; }
+.stApp p, .stApp label, .stApp li, .stApp h1, .stApp h2, .stApp h3,
+.stApp h4, .stApp h5, .stApp h6, [data-testid="stWidgetLabel"] {
+    color: #f8fafc !important;
+}
+div[data-testid="stMetric"] {
+    background: #172033; border: 1px solid #334155;
+    padding: 12px; border-radius: 10px;
+}
+div[data-testid="stMetricLabel"] { color: #cbd5e1 !important; }
+div[data-testid="stMetricValue"] { color: #ffffff !important; }
+div[data-baseweb="input"] input, div[data-baseweb="textarea"] textarea {
+    color: #ffffff !important; background: #1e293b !important;
+    -webkit-text-fill-color: #ffffff !important;
+}
+div[data-baseweb="select"] > div { background: #1e293b !important; color: #ffffff !important; }
+div.stButton > button, div.stDownloadButton > button, div.stFormSubmitButton > button {
+    border-radius: 8px; font-weight: 600;
+}
+</style>
+""", unsafe_allow_html=True)
 
 
-# ------------------------- LOAD HOUSE ------------------------
+# ------------------------- SIDEBAR ---------------------------
 
-limit, humid, source, rows = load_dataset()
+st.sidebar.title("🏠 Smart Home Reasoner")
+st.sidebar.caption("Check devices and smart-home rules")
+
+uploaded_csv = st.sidebar.file_uploader(
+    "Upload energy dataset (optional)", type=["csv"]
+)
+limit, humid, dataset_source, row_count = load_dataset(uploaded_csv)
 house = build_house(limit, humid)
 
 if "extra_devices" not in st.session_state:
     st.session_state.extra_devices = {}
 house["devices"].update(copy.deepcopy(st.session_state.extra_devices))
 
-st.sidebar.title("🏠 Smart Home Reasoner")
 page = st.sidebar.radio(
-    "Menu", ["Dashboard", "Devices", "Check a Device", "Test Cases", "Rules"]
+    "Choose a page",
+    ["Dashboard", "Devices", "Check a Device", "Test Cases", "Rules"]
 )
 
 st.sidebar.divider()
-st.sidebar.caption(f"Dataset: {source}")
-st.sidebar.caption(f"House power limit: {limit:,.0f} W")
-st.sidebar.caption(f"Humid rooms: {', '.join(sorted(humid)) or 'None'}")
+st.sidebar.caption(f"Dataset: {dataset_source}")
+st.sidebar.caption(f"Valid rows: {row_count:,}")
 
 all_issues = violations(house)
 total_power = sum(d.get("watts", 0) for d in house["devices"].values())
@@ -288,199 +338,191 @@ total_power = sum(d.get("watts", 0) for d in house["devices"].values())
 # ------------------------- DASHBOARD -------------------------
 
 if page == "Dashboard":
-    st.title("Dashboard")
+    st.title("Smart Home Dashboard")
+    st.write("A simple overview of your devices, rooms, hubs and system status.")
 
-    c1, c2, c3, c4 = st.columns(4)
-    c1.metric("Devices", len(house["devices"]))
-    c2.metric("Rooms", len(house["rooms"]))
-    c3.metric("Hubs", len(house["hubs"]))
-    c4.metric("Power used", f"{total_power:,.0f} W")
+    a, b, c, d = st.columns(4)
+    a.metric("Devices", len(house["devices"]))
+    b.metric("Rooms", len(house["rooms"]))
+    c.metric("Hubs", len(house["hubs"]))
+    d.metric("Power used", f"{total_power:,.0f} W")
 
     st.subheader("System status")
     if all_issues:
         st.error(f"{len(all_issues)} rule violation(s) found.")
-        st.dataframe(
-            pd.DataFrame([{"Rule": r, "Problem": m, "Meaning": RULES[r]} for r, m in all_issues]),
-            width="stretch", hide_index=True
-        )
-    else:
-        st.success("Everything is consistent.")
-
-    left, right = st.columns(2)
-
-    with left:
-        st.subheader("Power by room")
-        room_df = pd.DataFrame([
-            {
-                "Room": room,
-                "Used (W)": sum(d.get("watts", 0) for d in house["devices"].values() if d.get("room") == room),
-                "Limit (W)": info["limit"]
-            }
-            for room, info in house["rooms"].items()
+        issue_df = pd.DataFrame([
+            {"Rule": rule, "Problem": message, "Explanation": RULES[rule]}
+            for rule, message in all_issues
         ])
-        st.dataframe(room_df, width="stretch", hide_index=True)
-        st.bar_chart(room_df.set_index("Room")[["Used (W)", "Limit (W)"]])
+        st.dataframe(issue_df, use_container_width=True, hide_index=True)
+    else:
+        st.success("Everything is consistent. No rule violations found.")
 
-    with right:
-        st.subheader("Hubs")
-        st.dataframe(pd.DataFrame([
-            {
-                "Hub": hub,
-                "Room": info["room"],
-                "Protocols": ", ".join(info["protocols"]),
-                "Devices": sum(d.get("hub") == hub for d in house["devices"].values()),
-                "Capacity": info["max"]
-            }
-            for hub, info in house["hubs"].items()
-        ]), width="stretch", hide_index=True)
+    st.subheader("Power by room")
+    room_rows = []
+    for room, info in house["rooms"].items():
+        used = sum(d.get("watts", 0) for d in house["devices"].values() if d.get("room") == room)
+        room_rows.append({"Room": room, "Used (W)": used, "Limit (W)": info["limit"]})
+    room_df = pd.DataFrame(room_rows)
+    st.dataframe(room_df, use_container_width=True, hide_index=True)
+    st.bar_chart(room_df.set_index("Room")["Used (W)"])
+
+    st.subheader("Hub status")
+    hub_rows = []
+    for hub, info in house["hubs"].items():
+        connected = [name for name, device in house["devices"].items() if device.get("hub") == hub]
+        hub_rows.append({
+            "Hub": hub, "Room": info["room"],
+            "Connected devices": len(connected), "Capacity": info["max"]
+        })
+    st.dataframe(pd.DataFrame(hub_rows), use_container_width=True, hide_index=True)
 
 
 # ------------------------- DEVICES ---------------------------
 
 elif page == "Devices":
-    st.title("Devices")
+    st.title("Device List")
+    st.write("View your devices or add a new device to this session.")
 
-    st.dataframe(pd.DataFrame([
-        {
+    device_rows = []
+    for name, device in house["devices"].items():
+        device_rows.append({
             "Device": name,
-            "Class": ", ".join(d.get("types", [])),
-            "Room": d.get("room", "-"),
-            "Protocol": ", ".join(d.get("protocols", [])),
-            "Hub": d.get("hub", "No hub"),
-            "Power (W)": d.get("watts", 0),
-            "Waterproof": "Yes" if d.get("waterproof") else "No"
-        }
-        for name, d in house["devices"].items()
-    ]), width="stretch", hide_index=True)
+            "Class": ", ".join(device.get("types", [])),
+            "Room": device.get("room", "-"),
+            "Protocol": ", ".join(device.get("protocols", [])),
+            "Hub": device.get("hub", "No hub"),
+            "Power (W)": device.get("watts", 0),
+            "Waterproof": "Yes" if device.get("waterproof") else "No"
+        })
+    st.dataframe(pd.DataFrame(device_rows), use_container_width=True, hide_index=True)
 
-    with st.expander("➕ Add a device"):
-        with st.form("add_device"):
-            col1, col2 = st.columns(2)
-
-            with col1:
-                name = st.text_input("Device name", placeholder="e.g. lamp2")
-                device_class = st.selectbox("Class", list(SUB.keys()) + ["Toaster"])
-                room = st.selectbox("Room", list(house["rooms"]))
-                protocol = st.selectbox("Protocol", PROTOCOLS)
-
-            with col2:
-                hub = st.selectbox("Hub", ["No hub"] + list(house["hubs"]))
-                watts = st.number_input("Power (W)", min_value=0, max_value=100000, value=10)
-                waterproof = st.checkbox("Waterproof", value=True)
-                outdoor = st.checkbox("Outdoor-only", value=False)
-
+    with st.expander("Add a device"):
+        with st.form("add_device_form"):
+            name = st.text_input("Device ID", placeholder="e.g. lamp2")
+            device_class = st.selectbox("Device class", list(SUB.keys()) + ["Toaster"])
+            room = st.selectbox("Room", list(house["rooms"].keys()))
+            protocol = st.selectbox("Protocol", ["WiFi", "Zigbee", "ZWave", "Bluetooth"])
+            hub = st.selectbox("Hub", ["No hub"] + list(house["hubs"].keys()))
+            watts = st.number_input("Power (W)", min_value=0, max_value=100000, value=10)
+            waterproof = st.checkbox("Waterproof", value=True)
+            outdoor = st.checkbox("Outdoor-only", value=False)
             submitted = st.form_submit_button("Add device")
 
         if submitted:
-            name = name.strip()
-            if not name:
-                st.warning("Enter a device name.")
-            elif name in house["devices"]:
-                st.warning("This device name already exists.")
+            clean_name = name.strip()
+            if not clean_name:
+                st.warning("Enter a device ID.")
+            elif clean_name in house["devices"]:
+                st.warning("This device ID already exists.")
             else:
-                device = {
+                new_device = {
                     "types": [device_class], "protocols": [protocol],
                     "room": room, "watts": watts, "waterproof": waterproof
                 }
                 if hub != "No hub":
-                    device["hub"] = hub
+                    new_device["hub"] = hub
                 if outdoor:
-                    device["outdoor_only"] = True
-                st.session_state.extra_devices[name] = device
+                    new_device["outdoor_only"] = True
+                st.session_state.extra_devices[clean_name] = new_device
+                st.success("Device added.")
                 st.rerun()
 
-    if st.session_state.extra_devices:
-        if st.button("Remove added devices"):
-            st.session_state.extra_devices = {}
-            st.rerun()
 
-
-# ------------------------- CHECK A DEVICE --------------------
+# ------------------------- DEVICE CHECKER --------------------
 
 elif page == "Check a Device":
-    st.title("Check a Device")
-    st.caption("The device is only tested, it is not saved.")
+    st.title("Check Device Compatibility")
+    st.write("Enter the device details and check whether it follows the rules.")
 
-    with st.form("check_device"):
+    with st.form("check_device_form"):
+        name = st.text_input("Device ID", value="new_device")
         col1, col2 = st.columns(2)
-
         with col1:
-            name = st.text_input("Device name", value="new_device")
-            device_class = st.selectbox("Class", [
+            device_class = st.selectbox("Device class", [
                 "SmartLight", "Thermostat", "Camera", "Sensor",
                 "SmartPlug", "Appliance", "HeavyAppliance", "Toaster"
             ])
-            room = st.selectbox("Room", list(house["rooms"]) + ["Attic"])
-            protocol = st.selectbox("Protocol", PROTOCOLS)
-
+            room = st.selectbox("Room", list(house["rooms"].keys()) + ["Attic"])
+            protocol = st.selectbox("Protocol", ["WiFi", "Zigbee", "ZWave", "Bluetooth"])
+            hub = st.selectbox("Hub", ["No hub"] + list(house["hubs"].keys()))
         with col2:
-            hub = st.selectbox("Hub", ["No hub"] + list(house["hubs"]))
             watts = st.number_input("Power (W)", min_value=0, max_value=100000, value=10)
-            plug = st.selectbox("SmartPlug (heavy appliances)", ["None"] + list(house["devices"]))
             waterproof = st.checkbox("Waterproof", value=True)
             outdoor = st.checkbox("Outdoor-only", value=False)
-
-        check = st.form_submit_button("Check", type="primary")
+            plug = st.selectbox("SmartPlug for heavy appliance", ["None"] + list(house["devices"].keys()))
+        check = st.form_submit_button("Check device")
 
     if check:
-        name = name.strip() or "new_device"
-
-        if name in house["devices"]:
-            st.warning("This device name already exists.")
+        clean_name = name.strip()
+        if not clean_name:
+            st.warning("Enter a device ID.")
+        elif clean_name in house["devices"]:
+            st.warning("This device ID already exists.")
         else:
-            device = {
+            test_house = copy.deepcopy(house)
+            new_device = {
                 "types": [device_class], "protocols": [protocol],
                 "room": room, "watts": watts, "waterproof": waterproof
             }
             if hub != "No hub":
-                device["hub"] = hub
+                new_device["hub"] = hub
             if outdoor:
-                device["outdoor_only"] = True
+                new_device["outdoor_only"] = True
             if plug != "None":
-                device["plug"] = plug
+                new_device["plug"] = plug
+            test_house["devices"][clean_name] = new_device
 
-            test_house = copy.deepcopy(house)
-            test_house["devices"][name] = device
             issues = violations(test_house)
-
+            st.divider()
             if issues:
-                st.error(f"Not compatible: {len(issues)} rule violation(s).")
+                st.error(f"Not compatible: {len(issues)} rule violation(s) found.")
                 for rule, message in issues:
-                    st.write(f"**{rule}** – {RULES[rule]}")
+                    st.write(f"**{rule} — {RULES[rule]}**")
                     st.caption(message)
             else:
-                st.success("Compatible. No rule violations.")
+                st.success("Compatible! No rule violations found.")
 
 
 # ------------------------- TEST CASES ------------------------
 
 elif page == "Test Cases":
-    st.title("Test Cases")
+    st.title("Consistency Tests")
+    st.write("Run the 18 test cases to check whether the rules work correctly.")
 
     if st.button("Run all 18 tests", type="primary"):
-        st.session_state.test_results = run_tests(house)
+        results = []
+        passed = 0
+        for test_name, change, expected in TESTS:
+            test_house = make_test(change, house)
+            found = {rule for rule, message in violations(test_house)}
+            success = (expected is None and not found) or (expected is not None and expected in found)
+            passed += int(success)
+            results.append({
+                "Test": test_name,
+                "Expected": expected or "No violation",
+                "Detected": ", ".join(sorted(found)) or "Consistent",
+                "Result": "PASS" if success else "FAIL"
+            })
+        st.session_state.test_results = results
+        st.session_state.test_passed = passed
 
     if "test_results" in st.session_state:
-        results = st.session_state.test_results
-        total = len(results)
-        passed = sum(r["Result"] == "PASS" for r in results)
-
-        a, b, c = st.columns(3)
-        a.metric("Passed", f"{passed}/{total}")
-        b.metric("Failed", total - passed)
-        c.metric("Success rate", f"{passed / total * 100:.0f}%")
-
-        if passed == total:
-            st.success("All tests passed.")
+        results_df = pd.DataFrame(st.session_state.test_results)
+        passed = st.session_state.test_passed
+        x, y, z = st.columns(3)
+        x.metric("Passed", f"{passed}/18")
+        y.metric("Failed", 18 - passed)
+        z.metric("Success rate", f"{passed / 18 * 100:.1f}%")
+        if passed == 18:
+            st.success("All 18 tests passed.")
         else:
-            st.warning("Some tests failed.")
-
-        results_df = pd.DataFrame(results)
-        st.dataframe(results_df, width="stretch", hide_index=True)
+            st.warning("Some tests failed. Review the detected rules below.")
+        st.dataframe(results_df, use_container_width=True, hide_index=True)
         st.download_button(
-            "Download report (CSV)",
+            "Download test report",
             results_df.to_csv(index=False).encode("utf-8"),
-            file_name="test_report.csv",
+            file_name="smart_home_test_report.csv",
             mime="text/csv"
         )
 
@@ -488,8 +530,13 @@ elif page == "Test Cases":
 # ------------------------- RULES -----------------------------
 
 elif page == "Rules":
-    st.title("Rules")
-    st.dataframe(
-        pd.DataFrame([{"Rule": r, "Description": d} for r, d in RULES.items()]),
-        width="stretch", hide_index=True
-    )
+    st.title("Rules (R1–R18)")
+    st.write("These are the rules used to check smart-home device compatibility.")
+    for rule, description in RULES.items():
+        st.write(f"**{rule}:** {description}")
+
+
+# ------------------------- FOOTER ----------------------------
+
+st.sidebar.divider()
+st.sidebar.caption("Smart Home Device Compatibility Reasoner")
