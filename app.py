@@ -368,19 +368,119 @@ RULES = {
 
 st.markdown("""
 <style>
-    .stApp {background: #0b1120;}
-    [data-testid="stSidebar"] {background: #111827;}
-    .block-container {padding-top: 1.7rem; padding-bottom: 2rem;}
-    div[data-testid="stMetric"] {
-        background: #172033; border: 1px solid #263449;
-        padding: 15px; border-radius: 12px;
+    /* Main application background and default text */
+    .stApp {
+        background-color: #0b1120;
+        color: #ffffff;
     }
-    div[data-testid="stMetricLabel"] {color: #a8b5c7;}
-    div[data-testid="stMetricValue"] {color: #f8fafc;}
-    .main-title {font-size: 2rem; font-weight: 750; color: #f8fafc;}
-    .sub-title {color: #94a3b8; margin-top: -8px;}
-    .small-muted {color: #94a3b8; font-size: 0.88rem;}
-    div.stButton > button {border-radius: 9px; font-weight: 600;}
+
+    /* General text and headings */
+    .stApp p,
+    .stApp label,
+    .stApp li,
+    .stApp [data-testid="stWidgetLabel"],
+    .stApp [data-testid="stMarkdownContainer"] p,
+    .stApp [data-testid="stMarkdownContainer"] li {
+        color: #f8fafc !important;
+    }
+
+    h1, h2, h3, h4, h5, h6 {
+        color: #ffffff !important;
+    }
+
+    /* Sidebar */
+    [data-testid="stSidebar"] {
+        background-color: #111827;
+    }
+
+    [data-testid="stSidebar"] p,
+    [data-testid="stSidebar"] label,
+    [data-testid="stSidebar"] span,
+    [data-testid="stSidebar"] div {
+        color: #f8fafc;
+    }
+
+    /* Main content spacing */
+    .block-container {
+        padding-top: 1.7rem;
+        padding-bottom: 2rem;
+    }
+
+    /* Metric cards */
+    div[data-testid="stMetric"] {
+        background-color: #172033;
+        border: 1px solid #334155;
+        padding: 15px;
+        border-radius: 12px;
+    }
+
+    div[data-testid="stMetricLabel"] {
+        color: #cbd5e1 !important;
+    }
+
+    div[data-testid="stMetricValue"],
+    div[data-testid="stMetricDelta"] {
+        color: #ffffff !important;
+    }
+
+    /* Text inputs and number inputs */
+    div[data-baseweb="input"] input,
+    div[data-baseweb="textarea"] textarea {
+        color: #ffffff !important;
+        background-color: #1e293b !important;
+        -webkit-text-fill-color: #ffffff !important;
+    }
+
+    /* Select boxes */
+    div[data-baseweb="select"] > div {
+        background-color: #1e293b !important;
+        color: #ffffff !important;
+    }
+
+    div[data-baseweb="select"] input {
+        color: #ffffff !important;
+        -webkit-text-fill-color: #ffffff !important;
+    }
+
+    /* Dataframes */
+    [data-testid="stDataFrame"] {
+        color: #ffffff !important;
+    }
+
+    /* Titles and muted text */
+    .main-title {
+        font-size: 2rem;
+        font-weight: 750;
+        color: #ffffff !important;
+    }
+
+    .sub-title,
+    .small-muted {
+        color: #cbd5e1 !important;
+    }
+
+    .sub-title {
+        margin-top: -8px;
+    }
+
+    .small-muted {
+        font-size: 0.88rem;
+    }
+
+    /* Buttons */
+    div.stButton > button,
+    div.stDownloadButton > button,
+    div.stFormSubmitButton > button {
+        border-radius: 9px;
+        font-weight: 600;
+        color: #ffffff !important;
+    }
+
+    /* Checkboxes and radio labels */
+    [data-testid="stCheckbox"] label,
+    [data-testid="stRadio"] label {
+        color: #ffffff !important;
+    }
 </style>
 """, unsafe_allow_html=True)
 
