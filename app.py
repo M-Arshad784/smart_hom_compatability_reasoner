@@ -351,8 +351,22 @@ div.stFormSubmitButton > button:hover {
 button[kind="primary"], button[kind="primaryFormSubmit"] {
     background-color: #2563eb !important; border-color: #2563eb !important;
 }
+
+/* ----- Message boxes: dark text on light background ----- */
+.stApp .msg-box, .stApp .msg-box * { color: #0b1120 !important; }
+.msg-box {
+    padding: 14px 16px; border-radius: 10px; margin: 8px 0 12px 0;
+    font-weight: 600; border-left: 6px solid;
+}
+.msg-success { background: #bbf7d0; border-color: #16a34a; }
+.msg-warning { background: #fde68a; border-color: #d97706; }
+.msg-error   { background: #fecaca; border-color: #dc2626; }
 </style>
 """, unsafe_allow_html=True)
+
+
+def box(kind, text):
+    st.markdown(f'<div class="msg-box msg-{kind}">{text}</div>', unsafe_allow_html=True)
 
 
 # ------------------------- SIDEBAR ---------------------------
@@ -387,14 +401,14 @@ if page == "Dashboard":
 
     st.subheader("System status")
     if all_issues:
-        st.error(f"{len(all_issues)} rule violation(s) found.")
+        box("error", f"{len(all_issues)} rule violation(s) found.")
         issue_df = pd.DataFrame([
             {"Rule": rule, "Problem": message, "Explanation": RULES[rule]}
             for rule, message in all_issues
         ])
         st.dataframe(issue_df, width="stretch", hide_index=True)
     else:
-        st.success("Everything is consistent. No rule violations found.")
+        box("success", "Everything is consistent. No rule violations found.")
 
     st.subheader("Power by room")
     room_rows = []
@@ -449,9 +463,9 @@ elif page == "Devices":
         if submitted:
             clean_name = name.strip()
             if not clean_name:
-                st.warning("Enter a device ID.")
+                box("warning", "Enter a device ID.")
             elif clean_name in house["devices"]:
-                st.warning("This device ID already exists.")
+                box("warning", "This device ID already exists.")
             else:
                 new_device = {
                     "types": [device_class], "protocols": [protocol],
@@ -491,9 +505,9 @@ elif page == "Check a Device":
     if check:
         clean_name = name.strip()
         if not clean_name:
-            st.warning("Enter a device ID.")
+            box("warning", "Enter a device ID.")
         elif clean_name in house["devices"]:
-            st.warning("This device ID already exists.")
+            box("warning", "This device ID already exists.")
         else:
             test_house = copy.deepcopy(house)
             new_device = {
@@ -511,12 +525,12 @@ elif page == "Check a Device":
             issues = violations(test_house)
             st.divider()
             if issues:
-                st.error(f"Not compatible: {len(issues)} rule violation(s) found.")
+                box("error", f"Not compatible: {len(issues)} rule violation(s) found.")
                 for rule, message in issues:
                     st.write(f"**{rule} — {RULES[rule]}**")
                     st.caption(message)
             else:
-                st.success("Compatible! No rule violations found.")
+                box("success", "Compatible! No rule violations found.")
 
 
 # ------------------------- TEST CASES ------------------------
@@ -549,9 +563,9 @@ elif page == "Test Cases":
         y.metric("Failed", 18 - passed)
         z.metric("Success rate", f"{passed / 18 * 100:.1f}%")
         if passed == 18:
-            st.success("All 18 tests passed.")
+            box("success", "All 18 tests passed.")
         else:
-            st.warning("Some tests failed.")
+            box("warning", "Some tests failed.")
         st.dataframe(results_df, width="stretch", hide_index=True)
         st.download_button(
             "Download test report",
